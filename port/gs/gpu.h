@@ -46,6 +46,10 @@ typedef struct {
     u32 spread;                 /* MS Saga: widescreen, set by the renderer: its triangles moved one by one (hud_shifts): not cut at 4:3 */
     u32 marker;                 /* MS Saga: 2D marking something in the 3D (a target, a unit's range): over everything, mid-depth */
     u32 first, count;           /* vertices */
+    u32 copy_to;                /* MS Saga: not a draw but a copy (a GS memory-to-memory copy of a frame buffer the GPU
+                                   draws: the screen saved for the battle transition): scissor's rectangle of target
+                                   fbp copied to target copy_to - 1 at copy_dx, copy_dy */
+    u32 copy_dx, copy_dy;
 } GpuDraw;
 
 typedef struct {

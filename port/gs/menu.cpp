@@ -138,6 +138,14 @@ static void toggle_row(const char *label, int on, void (*flip)(void), const char
     if (help && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", help);
 }
 
+/* from the display loop, after the picture is shown (later): the program starts again (platform.c) */
+extern "C" void platform_restart(void);
+static void restart_game(void) {
+    fprintf(stderr, "[menu] restarting\n");
+    SDL_Quit();
+    platform_restart();
+    _Exit(1);                                     /* (it could not start again) */
+}
 static void flip_vsync(void) { gpu_set_vsync(!gpu_vsync()); }
 static void flip_hud(void) { gpu_set_option(OPT_HUD_EDGES, !gpu_option(OPT_HUD_EDGES)); }
 static void flip_portraits(void) { gpu_set_option(OPT_PORTRAITS, !gpu_option(OPT_PORTRAITS)); }
@@ -159,9 +167,12 @@ static void build(void) {
     ImGui::SetNextWindowSize(ImVec2(size.x * scale > io.DisplaySize.x * 0.9f ? io.DisplaySize.x * 0.9f : size.x * scale, 0));
     ImGui::Begin("MS Saga: settings", NULL, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize |
                                                ImGuiWindowFlags_AlwaysAutoResize);
-    if (confirm_exit) {
-        ImGui::Text("Quit the game? Progress since your last save is lost.");
-        if (ImGui::Button("Quit")) { SDL_Quit(); _Exit(0); }
+    if (confirm_exit) {                       /* 1: quit, 2: restart */
+        ImGui::Text(confirm_exit == 2 ? "Restart the game? Progress since your last save is lost."
+                                      : "Quit the game? Progress since your last save is lost.");
+        if (confirm_exit == 2) {
+            if (ImGui::Button("Restart")) later(restart_game);
+        } else if (ImGui::Button("Quit")) { SDL_Quit(); _Exit(0); }
         ImGui::SameLine();
         if (ImGui::Button("Back")) confirm_exit = 0;
         ImGui::End();
@@ -323,6 +334,8 @@ static void build(void) {
     }
     ImGui::Separator();
     if (ImGui::Button("Close")) menu_toggle();
+    ImGui::SameLine();
+    if (ImGui::Button("Restart game")) confirm_exit = 2;
     ImGui::SameLine();
     if (ImGui::Button("Exit game")) confirm_exit = 1;
     ImGui::SameLine();

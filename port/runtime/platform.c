@@ -182,3 +182,39 @@ void platform_sleep_forever(void) {
     for (;;) pause();
 #endif
 }
+
+/* MS Saga: Restart game (see platform.h) */
+static char **kept_argv;
+
+void platform_keep_args(int argc, char **argv) {
+    (void)argc;
+    kept_argv = argv;
+}
+
+void platform_restart(void) {
+#ifdef _WIN32
+    wchar_t exe[1024];
+    DWORD k = GetModuleFileNameW(NULL, exe, 1024);
+    if (!k || k >= 1024) return;
+    STARTUPINFOW si;
+    PROCESS_INFORMATION pi;
+    memset(&si, 0, sizeof si);
+    si.cb = sizeof si;
+    memset(&pi, 0, sizeof pi);
+    /* the same command line, as given (its quoting kept) */
+    if (!CreateProcessW(exe, GetCommandLineW(), NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) return;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    _Exit(0);
+#else
+    if (!kept_argv) return;
+#if defined(__APPLE__)
+    char path[PATH_MAX];
+    uint32_t n = sizeof path;
+    if (_NSGetExecutablePath(path, &n) != 0) return;
+    execv(path, kept_argv);
+#else
+    execv("/proc/self/exe", kept_argv);
+#endif
+#endif
+}

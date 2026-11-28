@@ -665,6 +665,23 @@ static void hud_shifts(GpuFrame *f, GpuVertex *m, int wide_3d) {
             if (ra != rb) parent[rb] = ra;
         }
     }
+    /* a 3D box (a speaker's portrait) beside a panel at its height, a few pixels apart, goes with it: Fritz's box is
+       6 pixels right of the text box; only the "next" arrow, drawn once the line is written out, touched both, so
+       while the line was being written the portrait alone went to the screen's right edge, and came back */
+    for (u32 a = 0; a < n; a++) {
+        if (ufirst[a] != ~0u || stays[a] || slot[a]) continue;
+        float ha = bb[a][3] - bb[a][2];
+        for (u32 b = 0; b < n; b++) {
+            if (b == a || stays[b] || slot[b]) continue;
+            float gap = fmaxf(bb[b][0] - bb[a][1], bb[a][0] - bb[b][1]);
+            float ov = fminf(bb[a][3], bb[b][3]) - fmaxf(bb[a][2], bb[b][2]);
+            if (gap > 12.0f || ov < 0.5f * fminf(ha, bb[b][3] - bb[b][2])) continue;
+            int ra = (int)a, rb = (int)b;
+            while (parent[ra] != ra) ra = parent[ra];
+            while (parent[rb] != rb) rb = parent[rb];
+            if (ra != rb) parent[rb] = ra;
+        }
+    }
     /* a line of text without a box behind it (a cutscene's subtitle): its words don't touch; units of a line's height
        side by side on the same line, up to 24 pixels apart, are one element */
     for (u32 ia = 0; ia < n; ia++) {
@@ -690,11 +707,33 @@ static void hud_shifts(GpuFrame *f, GpuVertex *m, int wide_3d) {
         eb[r][0] = fminf(eb[r][0], bb[a][0]);
         eb[r][1] = fmaxf(eb[r][1], bb[a][1]);
     }
+    /* a 3D box (a speaker's portrait) that stayed in place with its text box keeps its place for a while once the
+       text box is gone: at a dialogue's end the text box fades out first, and the portrait, alone a few frames
+       before the fade to black, went to the screen's edge. One always alone (the minimap) still goes. */
+    static struct { u32 sc[4], seq; } held[16];
+    static u8 hold[MAXU];
+    for (u32 a = 0; a < n; a++) hold[a] = 0;
+    for (u32 a = 0; a < n; a++) {
+        if (ufirst[a] != ~0u || slot[a]) continue;
+        const GpuDraw *d = &f->draws[udraw[a]];
+        float c = (float)(d->fbw * 32), l = eb[parent[a]][0], r = eb[parent[a]][1];
+        int alone_moves = !stays[a] && (r <= c || l >= c);
+        u32 k = 0, oldest = 0;
+        while (k < 16 && memcmp(held[k].sc, d->scissor, sizeof held[k].sc)) {
+            if (held[k].seq < held[oldest].seq) oldest = k;
+            k++;
+        }
+        if (!alone_moves) {                             /* in place this frame (with its text box): noted */
+            if (k == 16) { k = oldest; memcpy(held[k].sc, d->scissor, sizeof held[k].sc); }
+            held[k].seq = f->seq;
+        } else if (k < 16 && f->seq - held[k].seq < 90)
+            hold[parent[a]] = 1;
+    }
     for (u32 a = 0; a < n; a++) {
         GpuDraw *d = &f->draws[udraw[a]];
         float c = (float)(d->fbw * 32), l = eb[parent[a]][0], r = eb[parent[a]][1];
         float sh = slot[a] == 1 ? -0.25f * c : slot[a] == 3 ? 0.25f * c :
-                   stays[a] ? 0.0f : r <= c ? -0.25f * c : l >= c ? 0.25f * c : 0.0f;
+                   stays[a] || hold[parent[a]] ? 0.0f : r <= c ? -0.25f * c : l >= c ? 0.25f * c : 0.0f;
         if (ufirst[a] == ~0u) { d->shift = sh; continue; }
         if (sh == 0.0f) continue;
         for (u32 k = ufirst[a]; k < ufirst[a] + 3; k++) m[k].x += sh / 0.75f;   /* before the 3/4 narrowing */
@@ -703,6 +742,16 @@ static void hud_shifts(GpuFrame *f, GpuVertex *m, int wide_3d) {
 }
 
 static void portrait_shifts(GpuFrame *f, GpuVertex *m, int wide_3d) {
+    /* untextured 2D tiles that together cover the whole screen (the battle transition's grid of squares over the
+       saved picture) are one layer across it, as a fade is: each square alone isn't full width (gs.c fullw), so they
+       stayed 4:3 and the picture showed at the 16:9 sides as the squares went dark */
+    for (u32 i = 0; i < f->ndraws; i++) {
+        GpuDraw *d = &f->draws[i];
+        if (!d->flat2d || d->textured || d->fullw || d->box || !d->count) continue;
+        float x0, x1, y0, y1, fw = (float)(d->fbw * 64);
+        draw_bounds(d, m, &x0, &x1, &y0, &y1);
+        if (x0 <= 0.5f && x1 >= fw - 0.5f && y0 <= 0.5f && y1 >= 0.9f * (float)(d->scissor[3] + 1)) d->fullw = 1;
+    }
     int on = gpu_option(OPT_PORTRAITS);
     enum { MAXP = 4 };
     u32 box[MAXP][4], nbox = 0;
@@ -736,6 +785,14 @@ static void portrait_shifts(GpuFrame *f, GpuVertex *m, int wide_3d) {
             float a = (x1 - x0) * (y1 - y0);
             if (y0 < (float)box[k][3] - 4.0f || y0 > (float)box[k][3] + 48.0f) continue;
             if (x1 < (float)box[k][0] || x0 > (float)box[k][1] + 1.0f || a <= best) continue;
+            /* not one inside another portrait's box: a highlight animated over Marie's (in the middle, its top just
+               under Tristan's) was taken for Tristan's text box for a few frames, and went left with him, the depth
+               clear of Marie's box with it: her portrait's right side failed its depth test */
+            int inside = 0;
+            for (u32 j = 0; j < nbox && !inside; j++)
+                inside = j != k && x0 >= (float)box[j][0] - 10.0f && x1 <= (float)box[j][1] + 11.0f &&
+                         y0 >= (float)box[j][2] - 10.0f && y1 <= (float)box[j][3] + 11.0f;
+            if (inside) continue;
             best = a;
             tb[k][0] = x0; tb[k][1] = x1; tb[k][2] = y0; tb[k][3] = y1;
         }
@@ -1211,6 +1268,24 @@ void gpu_render(GpuFrame *f, const GpuVertex *verts) {
     int drawn_sides[MAX_RT], drawn_2d[MAX_RT], drawn_other[MAX_RT], ndrawn = 0;
     for (u32 i = 0; i < f->ndraws; i++) {
         GpuDraw *d = &f->draws[i];
+        if (d->copy_to) {                          /* MS Saga: a frame buffer copied to another (gs.c local_to_local) */
+            SDL_GPUTexture *src = find_color(d->fbp), *dst = target(colors, &ncolors, d->copy_to - 1, 0);
+            if (src && dst && src != dst) {
+                pass_end(&r);
+                u32 w = d->scissor[1] - d->scissor[0] + 1, h = d->scissor[3] - d->scissor[2] + 1;
+                SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(r.cmd);
+                SDL_GPUTextureLocation a = {src, 0, 0, d->scissor[0] * scale, d->scissor[2] * scale, 0};
+                SDL_GPUTextureLocation b = {dst, 0, 0, d->copy_dx * scale, d->copy_dy * scale, 0};
+                SDL_CopyGPUTextureToTexture(cp, &a, &b, w * scale, h * scale, 1, false);
+                SDL_EndGPUCopyPass(cp);
+                if (r.copy_src == dst) r.copy_src = NULL;
+                for (int j = 0; j < ncolors; j++)        /* it holds the same picture: covers the sides as it does */
+                    if (colors[j].tex == dst)
+                        for (int k2 = 0; k2 < ncolors; k2++)
+                            if (colors[k2].tex == src) { colors[j].sides = colors[k2].sides; colors[j].shows = colors[k2].shows; }
+            }
+            continue;
+        }
         SDL_GPUTexture *color = target(colors, &ncolors, d->fbp, 0);
         int k = 0;
         while (k < ndrawn && drawn[k] != d->fbp) k++;

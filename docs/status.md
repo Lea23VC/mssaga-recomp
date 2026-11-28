@@ -1,5 +1,43 @@
 # Status
 
+## Played on Linux through RecompLauncher (2026-11-28)
+
+The launcher's Arch package (0.90 beta 70) installs v0.1.12's Linux release into `~/Games/Recomp Library/mssaga-recomp`,
+data in its `recompdata/` (`--data`); the dev build was run with `--data` there to play the Windows save. Found and
+fixed (each checked in a replay of the player's F9 clip, then played):
+
+- **A portrait beside its text box went to the screen's edge** (Fritz, 16:9): only the "next" arrow, drawn once the
+  line is written out, touched both boxes; while typing, and at the end when the text box fades first, the portrait
+  was alone in the right half and hud_shifts sent it to the edge. Now a 3D box joins a panel beside it 12 px apart,
+  and a box that stayed in place keeps its place 90 frames after its text box goes (gpu_vk.c hud_shifts).
+- **Marie's portrait cut on its right for two frames** (16:9): an invisible highlight animated over her box, its top
+  just under Tristan's portrait, was taken for Tristan's text box (portrait_shifts) and went left with him, Marie's
+  depth clear with it. A panel inside another portrait's box is no portrait's text box.
+- **Background flicker with the HD pack** (the Aeon girl scene): the game streams the same textures again each frame
+  elsewhere in GS memory; the reuse by pixels compared the GPU texture's size, larger once the HD one is in, so each
+  copy became a new entry, HD or not by the per-frame upload limit. Compared by the texture's own size now (TexEnt
+  ow, oh).
+- **Battle transition black** (squares over nothing): the game copies the screen (frame buffer 0, 512 x 448) to 0x3200
+  (local_to_local) and draws that copy under the squares. With the GPU renderer GS memory holds no picture: the copy
+  is now a GPU copy between targets (GpuDraw.copy_to, a step in the frame's draws), and textures read from there
+  sample it (rt_copy) until something else is written there. The squares, small 2D tiles that together cover the
+  screen, now stretch across 16:9 with the picture (portrait_shifts' first loop).
+- **Tristan turned his back for two frames** in the split-screen talk with the soldier (16:9 only; not in 4:3 nor in
+  PCSX2): the split halves' cameras kept the wider view window, and the game's code read it back. Now they get it
+  only while drawing: widescreen.c lends it in RwCameraBeginUpdate and gives the game's own back in
+  RwCameraEndUpdate (0x1B8A18, new hook).
+- **F1 > Restart game**: the program starts again with its arguments (platform_restart: exec on Linux/macOS, a new
+  process on Windows).
+
+Not ours: **the GM turning to face backwards for a frame while walking** happens in PCSX2 2.8.2 too (same save). A
+fix would be a patch of the game's own turning code (~1-3 days, its cause unknown): left as a possible enhancement.
+Ruled out on the way, for Tristan: VU1 (same with the interpreter), the GS thread's timing (same with
+MSSAGA_GSTHREAD=0), EE rounding (round-to-zero tried, no change, reverted).
+
+PCSX2 for comparisons: `~/Applications/pcsx2-v2.8.2-linux-appimage-x64-Qt.AppImage`; our memory card works there as a
+folder card (`~/.config/PCSX2/memcards/MSSaga.ps2`: the save folders as they are, and a `_pcsx2_superblock` of a
+formatted 8 MB card, which PCSX2 leaves empty until the game writes).
+
 ## PCSX2 texture packs (2026-11-28)
 
 A pack made for PCSX2 works as it is: `<settings>/textures/SLUS-21270/replacements/**.png`, named

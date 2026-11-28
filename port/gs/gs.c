@@ -538,6 +538,8 @@ static void vertex(u32 x, u32 y, u32 z, int kick) {
 int gpu_on;
 static u32 page_gen[512];                  /* bumped when anything writes into that 8 KB page */
 static u8 rt_fbp[512];                     /* frame buffers drawn to (FBP), for render-to-texture */
+static u8 rt_copy[512];                    /* MS Saga: pages a frame buffer was copied to (local_to_local): read as
+                                              that copy on the GPU, until something else is written there */
 static pthread_mutex_t rec_lock = PTHREAD_MUTEX_INITIALIZER;
 /* Frames: the one being recorded (rec), complete ones waiting for the window (sealed, oldest
  * first), and free ones. A frame is sealed when the game shows a new picture (DISPFB written:
@@ -557,7 +559,10 @@ static u32 vram_writes;                     /* bumped with any page_gen */
 
 static void pages_written(u32 bp_blocks, u32 blocks) {
     vram_writes++;
-    for (u32 pg = bp_blocks / 32; pg <= (bp_blocks + blocks) / 32 && pg < bp_blocks / 32 + 512; pg++) page_gen[pg & 511]++;
+    for (u32 pg = bp_blocks / 32; pg <= (bp_blocks + blocks) / 32 && pg < bp_blocks / 32 + 512; pg++) {
+        page_gen[pg & 511]++;
+        rt_copy[pg & 511] = 0;
+    }
 }
 
 #define GROW(arr, n, cap, type) do { if ((n) >= (cap)) { (cap) = (cap) ? (cap) * 2 : 1024; \
@@ -702,7 +707,8 @@ typedef struct { u32 bp, bw, psm, x, y, w, h; } UpRect;
 #define MAX_UPRECTS 1024
 static UpRect uprects[MAX_UPRECTS];             /* image uploads (upload_note) */
 static u32 nuprects;
-typedef struct { u64 ckey[3]; u32 w, h, last, used, plain, npics; TexPic *pics; u64 hd_of, pxname; } TexEnt;
+typedef struct { u64 ckey[3]; u32 w, h, last, used, plain, npics; TexPic *pics; u64 hd_of, pxname; u32 ow, oh; } TexEnt;
+/* ow x oh: the texture's own size; w x h the GPU texture's, larger when a replacement (a pack's HD one) is in it */
 /* MS Saga: entries by their decoded pixels (pxname, with w and h). The game streams the same pictures again and again
    into a pool, each time somewhere else in the GS memory, beside other data in the same pages: keyed by the pages, each
    copy was a new texture (4,000 made of 217 in a minute), the cache filled up and thrashed. Now a texture not known by
@@ -804,7 +810,7 @@ static u32 tex_alloc(u32 w, u32 h) {
             if (tex_ents[i].used && rec_frame - tex_ents[i].last >= ages[k]) tex_release(i);
     if (ntex_free == 0) return 0;
     u32 i = tex_free[--ntex_free];
-    tex_ents[i] = (TexEnt){.w = w, .h = h, .last = rec_frame, .used = 1};
+    tex_ents[i] = (TexEnt){.w = w, .h = h, .last = rec_frame, .used = 1, .ow = w, .oh = h};
     tex_bytes += need;
     return i;
 }
@@ -1288,7 +1294,8 @@ static s32 texture_for(int ctx, u32 *w_out, u32 *h_out) {
     *w_out = tw;
     *h_out = th;
     /* a frame buffer the game drew into, read as a 32/24-bit texture: the render target itself */
-    if ((tbp & 31) == 0 && rt_fbp[(tbp >> 5) & 511] && psm_bits(psm) >= 24) return -2 - (s32)(tbp >> 5);
+    if ((tbp & 31) == 0 && (rt_fbp[(tbp >> 5) & 511] || rt_copy[(tbp >> 5) & 511]) && psm_bits(psm) >= 24)
+        return -2 - (s32)(tbp >> 5);
     u64 base = t0 & 0x1FFFFFFFFFFFFFFFull;
     /* nothing written into the GS memory since this TEX0 / TEXA last found its entry: the same one
        (the page versions below walk every page the texture may cover, often hundreds) */
@@ -1319,7 +1326,10 @@ static s32 texture_for(int ctx, u32 *w_out, u32 *h_out) {
         u64 name = texpack_name(px, tw, th);
         u32 same = tex_by_pixels[(name ^ tw * 31 ^ th * 7) % 16384];
         TexEnt *e = &tex_ents[same];
-        if (same && e->used && e->pxname == name && !e->hd_of && e->w == tw && e->h == th && !e->npics) {
+        /* (by its own size: one holding an HD replacement is larger. Compared by w x h, a texture the game streams
+           again each frame, somewhere else in the GS memory each time, became a new entry each time once its HD
+           one was in, and with only a few replacements uploaded a frame the copies were HD or not: it flickered) */
+        if (same && e->used && e->pxname == name && !e->hd_of && e->ow == tw && e->oh == th && !e->npics) {
             free(px);                               /* the same picture as one we have: that one */
             idx = same;
         } else {
@@ -1591,6 +1601,29 @@ static void local_to_local(void) {
 #undef WRITE
 #undef EACH_PSM
     pages_written(dbp, ((dbw ? dbw : 1) * 64 * (dy + h) * (u32)psm_bits(dpsm) / 8 + 255) / 256);
+    /* MS Saga: a frame buffer the GPU draws copied elsewhere (before a battle the game saves the screen, then draws
+       that copy under the transition's squares): GS memory holds no picture with the GPU renderer, so the copy read
+       black. The GPU copies its target instead, and textures read from there are that copy. */
+    if (gpu_on && (sbp & 31) == 0 && (dbp & 31) == 0 && rt_fbp[(sbp >> 5) & 511] && psm_bits(spsm) >= 24 &&
+        psm_bits(dpsm) >= 24 && sbw == dbw && w && h) {
+        pthread_mutex_lock(&rec_lock);
+        GROW(rec->draws, rec->ndraws, rec->cap_draws, GpuDraw);
+        GpuDraw *d = &rec->draws[rec->ndraws++];
+        memset(d, 0, sizeof *d);
+        d->fbp = (sbp >> 5) & 511;
+        d->fbw = sbw;
+        d->tex = -1;
+        d->scissor[0] = sx;
+        d->scissor[1] = sx + w - 1;
+        d->scissor[2] = sy;
+        d->scissor[3] = sy + h - 1;
+        d->copy_to = ((dbp >> 5) & 511) + 1;
+        d->copy_dx = dx;
+        d->copy_dy = dy;
+        d->first = rec->nverts;
+        pthread_mutex_unlock(&rec_lock);
+        rt_copy[(dbp >> 5) & 511] = 1;
+    }
 }
 
 static void transfer_flush(void);

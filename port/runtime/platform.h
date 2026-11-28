@@ -47,6 +47,11 @@ void platform_thread_name(pthread_t t, const char *name);
 /* sleeps for good (the main thread once the game runs on its own threads) */
 void platform_sleep_forever(void);
 
+/* MS Saga: starts the program again with the arguments it was given (the settings menu's Restart game): Linux and
+ * macOS replace the process (exec), Windows starts a new one and ends this one. platform_keep_args first, in main. */
+void platform_keep_args(int argc, char **argv);
+void platform_restart(void);
+
 #ifdef _WIN32
 #include <direct.h>
 #define mkdir(path, mode) _mkdir(path)

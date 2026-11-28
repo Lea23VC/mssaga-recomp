@@ -65,7 +65,11 @@ static void wrf(Ctx *c, u32 a, float f) { u32 w; memcpy(&w, &f, 4); wr32(c, a, w
    the renderer keeps that box 4:3 with the 2D around it. Which raster a camera draws into is only known when it
    starts (RwCameraBeginUpdate): the window is put right there, every frame, so F2 also applies at once. */
 #define MAX_CAMS 64
-static struct { u32 cam; float x; int wide, boxed; } cams[MAX_CAMS];
+static struct { u32 cam; float x; int wide, boxed, split, lent; } cams[MAX_CAMS];
+/* split: a half of a split scene (full height, narrower than the screen). Its wider window is lent only while it
+   draws (lent: from RwCameraBeginUpdate to RwCameraEndUpdate): kept in the camera, the game's own code read it back
+   between frames and Tristan's camera, in the split-screen talk with the soldier, turned to show his back for two
+   frames (not in 4:3, nor in PCSX2) */
 static int cam_next;
 
 static int cam_slot(u32 cam) {
@@ -108,7 +112,8 @@ void hle_RwCameraSetViewWindow(Ctx *c) {
     }
     int i = cam_slot(cam);
     cams[i].x = x;
-    cams[i].wide = widescreen_on() && !cams[i].boxed;
+    cams[i].wide = widescreen_on() && !cams[i].boxed && !cams[i].split;   /* a split half: only while drawing */
+    cams[i].lent = 0;
     write_window(c, cam, cams[i].wide ? x * 4.0f / 3.0f : x, y);
     SET64(2, cam);
 }
@@ -122,13 +127,36 @@ void hle_RwCameraBeginUpdate(Ctx *c) {
     /* narrower than the 512-wide screen: a box. Not a half of a split scene (two cameras side by side, each the
        screen's whole height, two characters talking): those widen as the full screen does, and the renderer
        stretches them across 16:9 (gs.c) */
-    cams[i].boxed = rd32(c, fb + 0x0C) < 400 && rd32(c, fb + 0x10) < 300;
-    int wide = widescreen_on() && !cams[i].boxed;
-    if (wide != cams[i].wide) {
+    u32 rw = rd32(c, fb + 0x0C), rh = rd32(c, fb + 0x10);
+    cams[i].boxed = rw < 400 && rh < 300;
+    cams[i].split = rw < 400 && rh >= 300;
+    u32 ra = RW(4), rv = RW(31);
+    if (cams[i].split) {                                /* the wider window, for this frame's drawing only */
+        cams[i].wide = 0;
+        if (widescreen_on()) {
+            write_window(c, cam, cams[i].x * 4.0f / 3.0f, rdf(c, cam + 0x6C));
+            cams[i].lent = 1;
+        }
+    } else {
+        int wide = widescreen_on() && !cams[i].boxed;
+        if (wide == cams[i].wide) return;
         cams[i].wide = wide;
-        u32 ra = RW(4), rv = RW(31);
         write_window(c, cam, wide ? cams[i].x * 4.0f / 3.0f : cams[i].x, rdf(c, cam + 0x6C));
-        SET64(4, ra);                                   /* the guest code runs next, with its own argument */
-        SET64(31, rv);
     }
+    SET64(4, ra);                                       /* the guest code runs next, with its own argument */
+    SET64(31, rv);
+}
+
+/* RwCameraEndUpdate(camera) (0x1B8A18), before it runs: a split half's own window back, for the game's code */
+void hle_RwCameraEndUpdate(Ctx *c) {
+    u32 cam = RW(4);
+    for (int i = 0; i < MAX_CAMS; i++)
+        if (cams[i].cam == cam && cams[i].lent) {
+            cams[i].lent = 0;
+            u32 ra = RW(4), rv = RW(31);
+            write_window(c, cam, cams[i].x, rdf(c, cam + 0x6C));
+            SET64(4, ra);
+            SET64(31, rv);
+            return;
+        }
 }

@@ -226,6 +226,7 @@ static const char *find_iso(const char *given) {
 }
 
 int main(int argc, char **argv) {
+    platform_keep_args(argc, argv);           /* the settings menu's Restart game */
     /* SDL's SIGINT/SIGTERM handlers only queue a quit event, which --shot never reads: `timeout` and Ctrl+C
      * could not stop a test run. Keep the default signals (the window still closes with its close button). */
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
