@@ -1,5 +1,24 @@
 # Status
 
+## VIF V2 / V3 unpacks write all four lanes (2026-11-29)
+
+The Aeon girl's face (the scene a minute after FILE 01) was covered in dark and bright patches; smooth in PCSX2 2.8.2
+with the same save, the same in our software renderer (so not the GPU's). Her face draw's vertex colours: a quarter at
+the lighting floor next to bright ones. Its vertices come as V4-8 colours, V3-8 normals, V3-32 positions, V2-32
+UVs (CL 4 / WL 1). A V3 unpack writes W too on a PS2, and V2 writes Z and W; we left them as VU memory had them, and
+her lighting program reads the normal's W. vu.c unpack_load_hw now does what PCSX2's VIF recompiler does
+(x86/Vif_UnpackSSE.cpp + Vif_Dynarec.cpp, "tested on ps2"): V2 X Y X Y (V2-32 X Y X 0); V3 W the next element or 0,
+by the vector's count and where the data starts in its quadword (vif.c vif_aligned: 1-3 the word, 4 the start;
+the two VIF codes of a DMA tag are words 2-3). Kept beside the Vif struct, which recordings save as it is. PCSX2's
+interpreter (Vif_Unpack.cpp) differs (W always the next element): that made her face worse.
+
+Regression (8 F9 clips, v0.1.13 vs this): identical but the GM corridor's wall lighting (4-5% of pixels), lit through
+the same path. Played: the face "much better".
+
+**Left:** a bright S-shaped patch on her cheek in the 3/4 view (gsrec_24313 in the launcher's recompdata), not from
+W (the same with W 0 everywhere). Suspect: a VU1 instruction of her lighting program (ERSQRT, clamping...) against
+the PS2's; to read that program and check its instructions.
+
 ## Played on Linux through RecompLauncher (2026-11-28)
 
 The launcher's Arch package (0.90 beta 70) installs v0.1.12's Linux release into `~/Games/Recomp Library/mssaga-recomp`,

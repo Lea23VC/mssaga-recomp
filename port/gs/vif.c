@@ -35,6 +35,9 @@ typedef struct {
 } Vif;
 
 static Vif vifs[2] = {{.id = 0, .cmd = 0xFFFFFFFF}, {.id = 1, .cmd = 0xFFFFFFFF}};
+/* MS Saga: each VIF's last UNPACK, where its data starts in its quadword (VuUnpack.aligned). Beside Vif, not in it:
+   GS recordings save Vif as it is (vif_state_io), and older ones must still load. */
+static u32 vif_aligned[2] = {4, 4};
 
 /* Words of data an UNPACK of `num` vectors brings (with write cycles cl/wl). */
 static u32 unpack_words(Vif *v, u32 code) {
@@ -98,7 +101,8 @@ static void run(Vif *v, u32 code, const u32 *data) {
                 rt_log("vif", "UNPACK %02X addr %03X num %u flg %u usn %u tops %03X cl %u wl %u mode %u", cmd, code & 0x3FF,
                        num, (code >> 15) & 1, (code >> 14) & 1, v->tops, v->cl, v->wl, v->mode);
             VuUnpack u = {.cmd = code, .cl = v->cl, .wl = v->wl, .mode = v->mode, .mask = v->mask,
-                          .row = v->row, .col = v->col, .tops_add = (v->id == 1 && (code & 0x8000)) ? v->tops : 0};
+                          .row = v->row, .col = v->col, .tops_add = (v->id == 1 && (code & 0x8000)) ? v->tops : 0,
+                          .aligned = vif_aligned[v->id]};
             vu_unpack(v->id, &u, data);
         } else {
             static u8 told[128];
@@ -107,7 +111,8 @@ static void run(Vif *v, u32 code, const u32 *data) {
     }
 }
 
-static void feed(Vif *v, const u32 *w, u32 n) {
+/* qw0: the word w[0] is in its quadword (DMA data starts on one: 0; the two VIF codes of a DMA tag are its words 2-3) */
+static void feed(Vif *v, const u32 *w, u32 n, u32 qw0) {
     for (u32 i = 0; i < n;) {
         if (v->cmd != 0xFFFFFFFF) {                   /* collecting a command's data */
             u32 take = n - i < v->need - v->got ? n - i : v->need - v->got;
@@ -131,7 +136,11 @@ static void feed(Vif *v, const u32 *w, u32 n) {
             need = (imm ? imm : 0x10000) * 4;
             u32 pad = i & 3;                          /* DIRECT data starts on a quadword boundary */
             if (pad) i += 4 - pad;
-        } else if (cmd >= 0x60) need = unpack_words(v, code);
+        } else if (cmd >= 0x60) {
+            need = unpack_words(v, code);
+            u32 o = (qw0 + i) & 3;                        /* its data's first word, in its quadword */
+            vif_aligned[v->id] = o ? o : 4;
+        }
         if (need == 0) { run(v, code, NULL); continue; }
         if (need > sizeof v->buf / 4) {
             rt_log("vif", "VIF%d: command %08X wants %u words, dropped", v->id, code, need);
@@ -151,9 +160,9 @@ static void feed(Vif *v, const u32 *w, u32 n) {
 /* MS Saga: the command VIF1 is still collecting data for (0xFFFFFFFF: none), for the FIFO log in dmac.c */
 u32 vif1_pending(void) { return vifs[1].cmd; }
 
-void vif1_dma(const u8 *data, u32 qwc) { feed(&vifs[1], (const u32 *)data, qwc * 4); }
-void vif0_dma(const u8 *data, u32 qwc) { feed(&vifs[0], (const u32 *)data, qwc * 4); }
-void vif_tag(int vif, const u8 *two_codes) { feed(&vifs[vif], (const u32 *)two_codes, 2); }
+void vif1_dma(const u8 *data, u32 qwc) { feed(&vifs[1], (const u32 *)data, qwc * 4, 0); }
+void vif0_dma(const u8 *data, u32 qwc) { feed(&vifs[0], (const u32 *)data, qwc * 4, 0); }
+void vif_tag(int vif, const u8 *two_codes) { feed(&vifs[vif], (const u32 *)two_codes, 2, 2); }
 
 void vif_stats(void) {
     for (int k = 0; k < 2; k++) {

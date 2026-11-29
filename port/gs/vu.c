@@ -62,6 +62,33 @@ static inline __m128i unpack_load(const u8 *src, int vn, int vl, int usn) {
     return vn ? x : _mm_shuffle_epi32(x, 0);
 }
 
+/* MS Saga: one source vector as the VIF writes it, all four lanes, as PCSX2's VIF recompiler does (x86/Vif_UnpackSSE.cpp
+   and Vif_Dynarec.cpp, "tested on ps2"). V2 is X Y X Y (V2-32: X Y X 0). V3 takes the next element of the data as W,
+   or 0, by the vector's count in the unpack (idx, from 0) and where its data starts in its quadword (aligned, 1-4):
+     V3-8   W kept for the vector whose idx + 1 equals aligned (at most one), else 0
+     V3-16  0 when idx + 1 is even and ((idx + 1) / 4 + 1 + 4 - aligned) % 4 == 0, else kept
+     V3-32  kept when idx is odd and aligned is 1, else 0
+   Left alone (before), W kept what VU memory held: a character's normals (V3-8) carried stale W into her lighting, in
+   dark and bright patches (the Aeon girl's face; smooth in PCSX2). */
+static inline int v3_keeps_w(int vl, u32 idx, u32 aligned) {
+    u32 it = idx + 1;
+    switch (vl) {
+    case 2: return it == aligned;
+    case 1: return !((it & 1) == 0 && ((it / 4) + 1 + (4 - aligned)) % 4 == 0);
+    default: return (idx & 1) == 1 && aligned == 1;
+    }
+}
+
+static inline __m128i unpack_load_hw(const u8 *src, int vn, int vl, int usn, u32 idx, u32 aligned) {
+    if (vn == 2 && v3_keeps_w(vl, idx, aligned)) return unpack_load(src, 3, vl, usn);
+    __m128i x = unpack_load(src, vn, vl, usn);   /* lanes past VN zero */
+    if (vn == 1) {
+        x = _mm_shuffle_epi32(x, _MM_SHUFFLE(1, 0, 1, 0));
+        if (vl == 0) x = _mm_insert_epi32(x, 0, 3);
+    }
+    return x;
+}
+
 /* Each of NUM vectors to its address: CL >= WL, WL written then CL - WL skipped. */
 #define UNPACK_EACH(STEP, BODY) do {                                            \
         for (u32 n_ = 0, cycle_ = 0; n_ < num; n_++) {                          \
@@ -74,7 +101,8 @@ static inline __m128i unpack_load(const u8 *src, int vn, int vl, int usn) {
     } while (0)
 
 /* The common case (no mask, MODE 0, CL >= WL): a loop per format. */
-static void unpack_fast(u8 *mem, u32 qwords, u32 addr, u32 num, u32 cl, u32 wl, int vn, int vl, int usn, const u8 *src) {
+static void unpack_fast(u8 *mem, u32 qwords, u32 addr, u32 num, u32 cl, u32 wl, int vn, int vl, int usn, const u8 *src,
+                        u32 aligned) {
     switch (vl << 2 | vn) {
     case 0x3:                                                                               /* V4-32 */
         if (cl == wl) {                                                                     /* runs up to the end of memory */
@@ -87,8 +115,8 @@ static void unpack_fast(u8 *mem, u32 qwords, u32 addr, u32 num, u32 cl, u32 wl, 
             }
         } else UNPACK_EACH(16, _mm_store_si128(dst, _mm_loadu_si128((const __m128i *)src)));
         break;
-    case 0x2: UNPACK_EACH(12, memcpy(dst, src, 12)); break;                                 /* V3-32 */
-    case 0x1: UNPACK_EACH(8, memcpy(dst, src, 8)); break;                                   /* V2-32 */
+    case 0x2: UNPACK_EACH(12, _mm_store_si128(dst, unpack_load_hw(src, 2, 0, 0, n_, aligned))); break;     /* V3-32 */
+    case 0x1: UNPACK_EACH(8, _mm_store_si128(dst, unpack_load_hw(src, 1, 0, 0, n_, aligned))); break;      /* V2-32 */
     case 0x0: UNPACK_EACH(4, _mm_store_si128(dst, unpack_load(src, 0, 0, 0))); break;      /* S-32 */
     case 0x7:                                                                               /* V4-16 */
         if (usn) UNPACK_EACH(8, _mm_store_si128(dst, _mm_cvtepu16_epi32(_mm_loadl_epi64((const __m128i *)src))));
@@ -99,10 +127,8 @@ static void unpack_fast(u8 *mem, u32 qwords, u32 addr, u32 num, u32 cl, u32 wl, 
         else UNPACK_EACH(4, { u32 w; memcpy(&w, src, 4); _mm_store_si128(dst, _mm_cvtepi8_epi32(_mm_cvtsi32_si128((int)w))); });
         break;
     case 0x6: case 0x5: case 0x4: case 0xA: case 0x9: case 0x8: {                           /* V1..V3 of 16 / 8 bits */
-        u32 keep = vn ? 0xFu << (vn + 1) : 0;                                              /* components not in the data */
-        __m128i km = _mm_setr_epi32(-(int)((keep >> 0) & 1), -(int)((keep >> 1) & 1), -(int)((keep >> 2) & 1), -(int)((keep >> 3) & 1));
         u32 step = (vl == 1 ? 2 : 1) * (vn + 1);
-        UNPACK_EACH(step, _mm_store_si128(dst, _mm_blendv_epi8(unpack_load(src, vn, vl, usn), _mm_load_si128(dst), km)));
+        UNPACK_EACH(step, _mm_store_si128(dst, unpack_load_hw(src, vn, vl, usn, n_, aligned)));
         break;
     }
     default: {                                                                              /* V4-5 */
@@ -125,7 +151,6 @@ static void unpack_masked(u8 *mem, u32 qwords, u32 addr, u32 num, u32 cl, u32 wl
         int d[4], r[4], c[4], k[4];
         for (int l = 0; l < 4; l++) {
             int how = (u->mask >> (slot * 8 + l * 2)) & 3;
-            if (how == 0 && vn != 0 && l > vn) how = 3;                                     /* component not in the data */
             d[l] = -(how == 0); r[l] = -(how == 1); c[l] = -(how == 2); k[l] = -(how == 3);
         }
         dm[slot] = _mm_setr_epi32(d[0], d[1], d[2], d[3]);
@@ -138,7 +163,7 @@ static void unpack_masked(u8 *mem, u32 qwords, u32 addr, u32 num, u32 cl, u32 wl
     for (u32 n = 0, cycle = 0; n < num; n++) {
         __m128i *dst = (__m128i *)(mem + (addr & (qwords - 1)) * 16);
         u32 slot = cycle < 4 ? cycle : 3;
-        __m128i x = _mm_and_si128(unpack_load(src, vn, vl, usn), dm[slot]);
+        __m128i x = _mm_and_si128(unpack_load_hw(src, vn, vl, usn, n, u->aligned), dm[slot]);
         x = _mm_or_si128(x, _mm_and_si128(rowv, rm[slot]));
         x = _mm_or_si128(x, _mm_and_si128(colv[slot], cm[slot]));
         x = _mm_or_si128(x, _mm_and_si128(_mm_load_si128(dst), km[slot]));
@@ -162,7 +187,7 @@ void vu_unpack(int vu, const VuUnpack *u, const u32 *data) {
     const u8 *src = (const u8 *)data;
     u32 bits = vl == 3 ? 16 : (32 >> vl) * (vn + 1);
     if (!masked && u->mode == 0 && cl >= wl) {
-        unpack_fast(mem, qwords, addr, num, cl, wl, (int)vn, (int)vl, usn, (const u8 *)data);
+        unpack_fast(mem, qwords, addr, num, cl, wl, (int)vn, (int)vl, usn, (const u8 *)data, u->aligned);
         return;
     }
     if (masked && u->mode == 0 && cl >= wl && vl != 3) {
@@ -196,6 +221,16 @@ void vu_unpack(int vu, const VuUnpack *u, const u32 *data) {
                     val[k] = x;
                 }
                 if (vn == 0) val[1] = val[2] = val[3] = val[0];     /* S-type: broadcast */
+                else if (vn == 1) { val[2] = val[0]; val[3] = esz == 32 ? 0 : val[1]; }   /* V2 (unpack_load_hw) */
+                else if (vn == 2) {                                 /* V3: W as unpack_load_hw */
+                    val[3] = 0;
+                    if (v3_keeps_w((int)vl, n, u->aligned)) {
+                        const u8 *p = src + bitpos / 8 + 3 * (esz / 8);
+                        if (esz == 32) memcpy(&val[3], p, 4);
+                        else if (esz == 16) { u16 h; memcpy(&h, p, 2); val[3] = usn ? h : (u32)(s32)(s16)h; }
+                        else val[3] = usn ? p[0] : (u32)(s32)(s8)p[0];
+                    }
+                }
             }
             bitpos += bits;
         }
@@ -206,7 +241,6 @@ void vu_unpack(int vu, const VuUnpack *u, const u32 *data) {
             u32 out = dst[k];
             switch (how) {
             case 0:
-                if (vl != 3 && k > (int)vn && vn != 0) break;      /* component not in the data */
                 out = val[k];
                 if (u->mode == 1) out += row[k];
                 else if (u->mode == 2) { out += row[k]; row[k] = out; }

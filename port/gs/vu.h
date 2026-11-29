@@ -8,6 +8,8 @@ typedef struct {
     u32 cmd, cl, wl, mode, mask;
     const u32 *row, *col;
     u32 tops_add;           /* VIF1 UNPACK with FLG... (double buffering: address += TOPS) */
+    u32 aligned;            /* MS Saga: where the data starts in its quadword, as PCSX2 counts it (1-3 its word,
+                               4 the start): V2 / V3 unpacks' fourth lane depends on it (vu.c unpack_load_hw) */
 } VuUnpack;
 
 extern u8 vu1_mem[0x4000], vu1_code[0x4000];
