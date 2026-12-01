@@ -49,7 +49,7 @@
 #include "perf.h"
 
 #define NPAIRS (0x4000 / 8)
-#define GEN_VERSION 12          /* of the C written: part of the keys */
+#define GEN_VERSION 13          /* of the C written: part of the keys (13: a P / Q still pending is written first) */
 #define CC_FLAGS "-O2 -fno-strict-aliasing -ffp-contract=off -w"   /* also part of the keys (the same on every system) */
 /* the compiler and what makes a shared object for this machine (not part of the keys: a build's programs
  * work on any system the C compiles on) */
@@ -637,7 +637,8 @@ static const char *const LOCAL_STATE_MACROS =
     "#define FLAGS_ALL() do { m0 = m1 = m2 = m3 = l_mac; s0 = s1 = s2 = s3 = l_st; c0 = c1 = c2 = c3 = l_clip; } while (0)\n"
     "#define FCSET(x) do { l_clip = (x); FLAGS_ALL(); } while (0)\n"
     "#define FSSET(x) do { l_st = (l_st & 0x3F) | (x); FLAGS_ALL(); } while (0)\n"
-    "#define SETQ(x, l) do { l_qn = clampf(x); l_qw = (l); } while (0)\n#define SETP(x, l) do { l_pn = (x); l_pw = (l); } while (0)\n"
+    "#define SETQ(x, l) do { if (l_qw) l_q = l_qn; l_qn = clampf(x); l_qw = (l); } while (0)\n"
+    "#define SETP(x, l) do { if (l_pw) l_p = l_pn; l_pn = (x); l_pw = (l); } while (0)\n"
     "#define WAITQ() do { if (l_qw) { l_q = l_qn; l_qw = 0; } } while (0)\n"
     "#define WAITP() do { if (l_pw) { l_p = l_pn; l_pw = 0; } } while (0)\n"
     "#define TICKQ() do { if (l_qw && --l_qw == 0) l_q = l_qn; } while (0)\n"

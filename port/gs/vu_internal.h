@@ -85,12 +85,19 @@ static inline void store_vf(Vu *v, int reg, int dest, const u32 val[4]) {
         if (dest & (8 >> k)) v->vf[reg].u[k] = tmp[k];
 }
 
+/* MS Saga: an EFU operation (or DIV / SQRT / RSQRT) started while the last one is still running waits for it, as
+   the VU stalls: the last one's result is written to P (Q) first. Replaced instead, it was lost: a program starting
+   the next vertex's ERSQRT before reading this one's read a stale P, and some of the Aeon girl's vertices were lit
+   with a neighbour's normal length (a bright S on her cheek; not in PCSX2). The same in the translated programs
+   (vu_jit.c SETP / SETQ). */
 static inline void set_p(Vu *v, float x, int latency) {
+    if (v->p_wait) v->p = v->p_next;
     v->p_next = x;
     v->p_wait = latency;
 }
 
 static inline void set_q(Vu *v, float x, int latency) {
+    if (v->q_wait) v->q = v->q_next;
     v->q_next = clampf(x);
     v->q_wait = latency;
 }

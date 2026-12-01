@@ -15,9 +15,18 @@ interpreter (Vif_Unpack.cpp) differs (W always the next element): that made her 
 Regression (8 F9 clips, v0.1.13 vs this): identical but the GM corridor's wall lighting (4-5% of pixels), lit through
 the same path. Played: the face "much better".
 
-**Left:** a bright S-shaped patch on her cheek in the 3/4 view (gsrec_24313 in the launcher's recompdata), not from
-W (the same with W 0 everywhere). Suspect: a VU1 instruction of her lighting program (ERSQRT, clamping...) against
-the PS2's; to read that program and check its instructions.
+**Then fixed (2026-12-01):** a bright S-shaped patch on her cheek in the 3/4 view (gsrec_24313), not from W (the
+same with W 0 everywhere). PCSX2's screenshot of the same moment had none. Her lighting program starts the next
+vertex's ERSQRT before reading this one's from P; a VU waits for a running EFU (or DIV) before starting another, so
+the first result is written to P. We replaced the pending result instead (set_p / set_q, vu_jit.c SETP / SETQ):
+it was lost, and some vertices were lit with a neighbour's normal length. Now a pending P / Q is written first;
+the JIT's GEN_VERSION went to 13 (cached programs are made again). Same clips identical; played: fixed. Found by
+tracing the program that draws her face texture, then trying it in the interpreter (MSSAGA_VUJIT=0). Checked
+against PCSX2 2.8.2 VUops.cpp (_vuTestEFUStalls: an EFU op waits for the running one, P written first; FDIV the
+same for Q). Still not modelled, both only timing (register results stay right, pairs run in order): the cycles
+of that wait (a pending Q and the flag pipeline don't advance by them), and FMAC dependency stalls
+(_vuTestFMACStalls): we count one cycle per pair, so a program relying on stall cycles would see P, Q or the flags
+later, counted in pairs, than on a PS2.
 
 ## Played on Linux through RecompLauncher (2026-11-28)
 
