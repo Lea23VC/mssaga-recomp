@@ -31,7 +31,7 @@ Nothing from the game is in this repository or in its releases. You need your ow
   seconds of graphics for a bug report (`gsrec_*.gsrec` in the settings folder; started with
   `MSSAGA_GSREC_BACK=5`, it keeps the last 5 seconds in memory and F9 saves those too, to catch a glitch after
   seeing it). Tab: turbo, gameplay at double speed on maps and in battles (music and voices stay at normal
-  speed; cutscenes play at normal speed). A gamepad works as a DualShock 2.
+  speed; cutscenes play at normal speed; the save's play time keeps counting real time). A gamepad works as a DualShock 2.
 - **HD textures:** texture packs made for PCSX2 work as they are. Put the pack's `SLUS-21270` folder inside
   the `textures` folder in the settings folder (`textures/SLUS-21270/replacements/...`); F1 → Video → HD texture
   pack switches it. Textures load in the background, so they sharpen a moment after a new scene appears. A

@@ -90,6 +90,11 @@ static volatile int timer_vblank;
 
 u32 kernel_vblank_count(void) { return vblanks; }
 
+/* MS Saga: vertical blanks at the real rate whatever the turbo (its 2-4 times as many come as fast as 1 did), in
+   twelfths (12 divides by every turbo factor). The play time counts them (hle/fps.c hle_SYS_GetVsyncCnt). */
+static volatile u64 real_vblanks_x12;
+u32 kernel_real_vblanks(void) { return (u32)(real_vblanks_x12 / 12); }
+
 /* ------------------------------------------------------------------------------------------- logging */
 
 int rt_verbose = 1;
@@ -304,7 +309,9 @@ static void *timer_main(void *arg) {
     clock_gettime(CLOCK_MONOTONIC, &next);
     for (;;) {
         int turbo_speed(void);                          /* runtime/turbo.c: gameplay sped up */
-        next.tv_nsec += (ntsc ? 16683333 : 20000000) / turbo_speed();   /* 59.94 or 50 Hz, or n times that */
+        int speed = turbo_speed();
+        next.tv_nsec += (ntsc ? 16683333 : 20000000) / speed;   /* 59.94 or 50 Hz, or n times that */
+        real_vblanks_x12 += (u64)(12 / speed);          /* a 1/speed of a vertical blank each (kernel_real_vblanks) */
         if (next.tv_nsec >= 1000000000) { next.tv_nsec -= 1000000000; next.tv_sec++; }
         platform_sleep_until(&next);
         timer_vblank = 1;

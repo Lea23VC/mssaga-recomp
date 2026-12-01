@@ -1,5 +1,15 @@
 # Status
 
+## Play time at the real rate under turbo (2026-12-01)
+
+The save's play time is counted in vertical blanks: GAME_PlayTimeCountStart (0x100AE0) keeps SYS_GetVsyncCnt
+(0x10F178, D_00442CC0), and each frame the code at 0x1009C0 adds those since, a second each 60. Turbo makes the
+vertical blanks come 2-4 times as fast (kernel.c timer), so the play time ran that much faster while it was on.
+kernel.c now also counts vertical blanks at the real rate (twelfths: 12 / speed a tick), and hle_SYS_GetVsyncCnt
+(fps.c) returns that count when asked from those two places (return addresses 0x1009DC, 0x100AF0), the game's own
+anywhere else (turbo keeps working). Played: 2 minutes at x4 on a map added 2 minutes. Time already counted in a
+save stays as it is.
+
 ## VIF V2 / V3 unpacks write all four lanes (2026-11-29)
 
 The Aeon girl's face (the scene a minute after FILE 01) was covered in dark and bright patches; smooth in PCSX2 2.8.2

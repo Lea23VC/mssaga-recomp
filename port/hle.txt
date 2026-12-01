@@ -60,5 +60,8 @@
 # Frame rate: RenderWare's minimum vertical blanks per frame (port/hle/fps.c)
 0x001C73E8 hle_rwDMAMinVsyncCntSet
 0x0010F158 hle_SYS_VsyncWakeUp
+
+# Play time: counted at the real rate under turbo (port/hle/fps.c)
+0x0010F178 hle_SYS_GetVsyncCnt
 0x001B89F8 hle_RwCameraBeginUpdate before
 0x001B8A18 hle_RwCameraEndUpdate before

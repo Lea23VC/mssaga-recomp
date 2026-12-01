@@ -18,6 +18,11 @@
 
 #define RW_MIN_VSYNC_CNT 0x003C941Cu   /* D_003C941C */
 #define SYS_VSYNC_VAL    0x00442CC8u   /* D_00442CC8 */
+#define SYS_VSYNC_CNT    0x00442CC0u   /* D_00442CC0: vertical blanks so far (the handler adds one each) */
+#define RA_PLAYTIME_ADD  0x001009DCu   /* in the per-frame code after GAME_PlayTimeCountStop (0x100B18) */
+#define RA_PLAYTIME_START 0x00100AF0u  /* in GAME_PlayTimeCountStart (0x100AE0) */
+
+u32 kernel_real_vblanks(void);         /* kernel.c */
 
 static int fps60(void) {
     static int on = -1;
@@ -37,4 +42,15 @@ void hle_SYS_VsyncWakeUp(Ctx *c) {
     if (fps60() && n > 1) n = 1;
     rt_log("fps", "main loop: every %u vertical blank(s) (game asked %u)", n, RW(4));
     wr32(c, SYS_VSYNC_VAL, n);
+}
+
+/* SYS_GetVsyncCnt (0x10F178): the vertical blanks so far. The save's play time is made of them: GAME_PlayTimeCountStart
+   keeps the count, and each frame the code at 0x1009C0 adds those since, a second each 60. With turbo they come 2-4
+   times as fast (kernel.c), and so did the play time. Asked from those two places, the count is the real-rate one
+   (kernel_real_vblanks); anywhere else, the game's own. */
+void hle_SYS_GetVsyncCnt(Ctx *c) {
+    u32 ra = RW(31);
+    SET64(3, (s64)(s32)0x440000);       /* as the original leaves it */
+    if (ra == RA_PLAYTIME_ADD || ra == RA_PLAYTIME_START) SET64(2, (s64)(s32)kernel_real_vblanks());
+    else SET64(2, (s64)(s32)rd32(c, SYS_VSYNC_CNT));
 }
