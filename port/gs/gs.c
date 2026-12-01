@@ -1558,17 +1558,23 @@ static void record(int ctx, int type, const Vertex *v) {
        order); not one reading a render target, which may need a copy of it before each draw */
     GpuDraw *prev = rec->ndraws ? d - 1 : NULL;
     if (prev && d->tex >= -1 && prev->first + prev->count == d->first) {
-        u32 first = d->first, count = d->count;
+        u32 first = d->first, count = d->count, sides = d->sides;
         d->first = prev->first;
         d->count = prev->count;
+        /* MS Saga: whatever their `sides` (whether a primitive reaches the 16:9 sides, worked out for each one):
+           it is only ever asked of a frame or a target as a whole, and differing alone it split 70-90% of the
+           3D into a draw per few triangles (a split scene: 68,936 draws in 103 frames). Joined, it is kept. */
+        d->sides = prev->sides;
         if (!memcmp(prev, d, sizeof *d)) {
             prev->count += count;
+            prev->sides |= sides;
             rt_fbp[d->fbp & 511] = 1;
             pthread_mutex_unlock(&rec_lock);
             return;
         }
         d->first = first;
         d->count = count;
+        d->sides = sides;
     }
     rec->ndraws++;
     rt_fbp[d->fbp & 511] = 1;

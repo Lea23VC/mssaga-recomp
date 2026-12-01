@@ -89,8 +89,12 @@ with `MSSAGA_REPLAY_SHOTS` lists the pictures slower than that and what they upl
 are decoded again with or without it. PNGs need SDL 3.4 (SDL_LoadPNG): the releases moved from SDL 3.2.30 to 3.4.20.
 Played: sharper (faces, hair, eyes), nothing out of place, no hitch after a battle at 6 MB a frame.
 
-Noticed meanwhile: the split scenes (v0.1.11) send ~10x the draws (68,936 in the 5117 clip, was 6,798): their 3D now
-gets `sides` per primitive, so neighbouring primitives no longer join. 3 ms a frame in the replay; to look at.
+Noticed meanwhile: the split scenes (v0.1.11) sent ~10x the draws (68,936 in the 5117 clip, was 6,798). **Fixed
+2026-12-01:** `sides` is worked out per primitive, and when it alone differed neighbouring primitives didn't join
+(70-90% of the failed joins, in every 3D scene, not only split ones: the field 72,968 draws in 96 frames). gs.c
+record() now joins them and ORs `sides` (only ever asked of a frame or a target as a whole). Draws: split 68,936 ->
+6,798, field 72,968 -> 21,216, battle transition 8,625 -> 4,441; pictures identical but 1-3 pixels a frame by 1-2
+levels (edges rasterised in other draws).
 
 ## Controls: keys and controller buttons rebindable (2026-11-28)
 
