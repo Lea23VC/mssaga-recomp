@@ -3,6 +3,7 @@
   "format": 1,
   "name": "MS Saga: A New Dawn",
   "repo": "Lea23VC/mssaga-recomp",
+  "handles_discord_presence": true,
   "inputs": [
     {
       "id": "game",
