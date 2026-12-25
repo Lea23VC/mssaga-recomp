@@ -3,6 +3,7 @@
   "format": 1,
   "name": "MS Saga: A New Dawn",
   "repo": "Lea23VC/mssaga-recomp",
+  "handles_discord_presence": true,
   "inputs": [
     {
       "id": "game",
@@ -16,7 +17,8 @@
   ],
   "start": {
     "program": ["mssaga.exe", "mssaga"],
-    "args": ["--game", "{input:game}", "--data", "{data}"]
+    "args": ["--game", "{input:game}", "--data", "{data}"],
+    "opens": "game"
   },
   "saves": ["{data}/memcard1"],
   "folders": {
@@ -69,6 +71,12 @@
     { "id": "data", "label": "Game data", "help": "The memory card, the log and the settings the game keeps.", "open": "data" }
   ],
   "system": {
-    "windows": { "version": "10" }
+    "windows": { "version": "10" },
+    "linux": {
+      "minimum": {
+        "os": "Distros from 2022 on (Ubuntu 22.04, Debian 12, Fedora 36, Arch, the Steam Deck)",
+        "gpu": "A Vulkan driver"
+      }
+    }
   }
 }
